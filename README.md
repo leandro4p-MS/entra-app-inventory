@@ -1,119 +1,121 @@
-# Inventário de aplicações no Microsoft Entra ID
+# Microsoft Entra ID application inventory
 
-O [Inventario-EntraApps.ps1](./Inventario-EntraApps.ps1) gera um inventário somente leitura de **Enterprise Apps (service principals)** e **App Registrations** em um tenant do Microsoft Entra ID. Ele cruza proprietários, credenciais, permissões e atribuições para ajudar a responder: **quais aplicações existem, como elas se autenticam, quem pode administrá-las e o que elas receberam de acesso?**
+[Inventario-EntraApps.ps1](./Inventario-EntraApps.ps1) generates a read-only inventory of **enterprise applications (service principals)** and **app registrations** in a Microsoft Entra ID tenant. It brings together owners, credentials, permissions, and assignments to answer: **Which apps exist, how do they authenticate, who can manage them, and what access have they been granted?**
 
-O inventário de configuração pode ser executado **sem Microsoft Entra Workload ID Premium**. A atividade de autenticação é opcional e tem requisitos próprios de acesso ao relatório do Microsoft Graph. A ferramenta não detecta comprometimento, não substitui controles de proteção de workload identities e não altera permissões, credenciais ou configurações do tenant.
+The configuration inventory runs **without Microsoft Entra Workload ID Premium**. Sign-in activity is optional and subject to the access requirements of the Microsoft Graph report. The tool does not detect compromise, replace workload identity protections, or modify tenant permissions, credentials, or settings.
 
-## O que o inventário mostra
+## What the inventory covers
 
-| Objeto | O que aparece no relatório |
+| Object | What the report shows |
 |---|---|
-| **App Registration** | Registro da aplicação no tenant de origem, owners, audiência, URIs de redirecionamento, metadados de secrets e certificados, credenciais federadas e permissões declaradas como solicitadas. Quando existe um Enterprise App local, o script tenta comparar as permissões solicitadas com as concessões visíveis. |
-| **Enterprise App / service principal** | Instância da aplicação neste tenant, origem, publicador, status, owners, permissões de aplicação concedidas, escopos delegados, usuários, grupos e apps atribuídos, roles de diretório do Entra e metadados de credenciais presentes no objeto. |
-| **Managed identity** | Aparece como service principal e é incluída por padrão. O relatório mostra as informações e atribuições que o Graph retorna; não enumera atribuições do Azure RBAC ou credenciais federadas armazenadas no Azure Resource Manager. |
+| **App registration** | The application registration in its home tenant, owners, sign-in audience, redirect URIs, secret and certificate metadata, federated credentials, and permissions declared by the application. When a local enterprise application exists, the script attempts to match requested permissions against observed grants. |
+| **Enterprise application / service principal** | The application's instance in this tenant, origin, publisher, status, owners, granted application permissions, delegated scopes, assigned users, groups, and apps, Entra directory roles, and credential metadata on the object. |
+| **Managed identity** | Listed as a service principal and included by default. The report shows the information and assignments returned by Graph; it does not enumerate Azure RBAC assignments or federated credentials stored in Azure Resource Manager. |
 
-O mesmo `AppId` pode aparecer nas linhas de App Registration e Enterprise App. Isso é esperado: o registro e a instância local são objetos distintos. Use `AppId` para correlacioná-los e `ObjectId` para identificar o objeto exato. Um SaaS de terceiro pode ter Enterprise App local sem App Registration local.
+The same `AppId` can appear in both an app registration row and an enterprise application row. This is expected: the registration and its local instance are distinct objects. Use `AppId` to correlate them and `ObjectId` to identify a specific object. A third-party SaaS application can have a local enterprise application without a local app registration.
 
-### Três distinções importantes
+### Three important distinctions
 
-- **Permissão solicitada não é permissão concedida.** Para avaliar o acesso outorgado neste tenant, comece nos registros do tipo `EnterpriseApp`. Uma solicitação com consentimento não verificado não deve ser interpretada como negada ou pendente.
-- **Permissão de aplicação não é permissão delegada.** Permissões de aplicação dão acesso ao service principal sem um usuário na sessão. Permissões delegadas são usadas em nome de um usuário; o consentimento pode valer para todos ou estar limitado a um usuário. O destinatário do consentimento não identifica quem realizou a aprovação.
-- **Sem secret não significa sem autenticação.** Um App Registration pode autenticar por um certificado ou por uma relação de confiança federada. A ausência de credenciais no objeto local também não descreve a configuração de uma aplicação hospedada em outro tenant.
+- **Requested permissions are not granted permissions.** To assess access granted in this tenant, start with `EnterpriseApp` records. An unverified consent status does not mean consent was denied or is pending.
+- **Application permissions are not delegated permissions.** Application permissions let a service principal act without a signed-in user. Delegated permissions are used on behalf of a user, and consent can apply to all users or be limited to a specific user. The user covered by a grant is not necessarily the person who approved it.
+- **No secret does not mean no authentication.** An app can authenticate with a certificate or a federated trust configured on its registration. An absence of credentials on the local object also tells you nothing about credential configuration in another tenant.
 
-## Pré-requisitos
+## Prerequisites
 
-- Windows PowerShell 5.1 ou PowerShell 7+.
-- Módulo `Microsoft.Graph.Authentication` e acesso ao Microsoft Graph.
-- Uma identidade de coleta autorizada no tenant. Para login delegado, verifique tanto o consentimento aos escopos quanto as funções exigidas pelas APIs. Não use Global Administrator como padrão.
+- Windows PowerShell 5.1 or PowerShell 7 or later.
+- The `Microsoft.Graph.Authentication` module and access to Microsoft Graph.
+- An identity authorized to collect data in the tenant. For delegated sign-in, check both consent to the scopes and the roles required by the APIs. Do not use Global Administrator by default.
 
 ```powershell
 Install-Module Microsoft.Graph.Authentication -Scope CurrentUser
 ```
 
-| Permissão Graph solicitada | Finalidade |
+| Microsoft Graph permission | Purpose |
 |---|---|
-| `Application.Read.All` | Ler aplicações, service principals e informações associadas, incluindo credenciais federadas dos App Registrations. |
-| `Directory.Read.All` | Ler informações de diretório usadas na correlação de objetos, organização e concessões. |
-| `RoleManagement.Read.Directory` | Ler definições e atribuições de roles de diretório. |
-| `AuditLog.Read.All` | Necessária somente se usar `-IncludeSignInActivity`. Permissão Graph, função e disponibilidade/licença do relatório são verificações distintas. |
+| `Application.Read.All` | Read applications, service principals, and related information, including federated credentials on app registrations. |
+| `Directory.Read.All` | Read directory information used to correlate objects, tenant information, and grants. |
+| `RoleManagement.Read.Directory` | Read directory role definitions and assignments. |
+| `AuditLog.Read.All` | Required only when using `-IncludeSignInActivity`. Microsoft Graph permissions, directory roles, and report availability or licensing must be verified separately. |
 
-O modo interativo solicita os escopos de leitura acima conforme a opção de atividade. Em modo app-only, configure as **permissões de aplicativo** e o consentimento administrativo previamente. Use uma identidade dedicada de inventário e mantenha o certificado e a chave privada fora do repositório.
+Interactive authentication requests the read scopes listed above, with the audit log scope requested only when activity collection is enabled. For app-only authentication, configure **application permissions** and grant admin consent beforehand. Use a dedicated inventory identity and keep the certificate and private key out of the repository.
 
-## Executar
+## Run the inventory
 
-### Inventário de configuração
+### Configuration only
 
-Abra o PowerShell no diretório do script. Use uma pasta restrita **fora do clone do Git** para os resultados:
+Open PowerShell in the script directory. Save results in a restricted folder **outside the Git clone**:
 
 ```powershell
 .\Inventario-EntraApps.ps1 `
-  -TenantId '<GUID-do-tenant>' `
-  -OutputFolder 'C:\Inventarios\EntraApps\Coleta01'
+  -TenantId '<tenant-guid>' `
+  -OutputFolder 'C:\Inventories\EntraApps\Run01'
 ```
 
-Essa execução inclui apps Microsoft e managed identities por padrão e não consulta atividade. Confira no console e no HTML o tenant efetivamente consultado. Use uma pasta nova para cada execução que precisar preservar, pois os arquivos têm nomes fixos dentro dela.
+This run includes first-party Microsoft apps and managed identities by default and does not query sign-in activity. Verify the tenant in the console output and the HTML report. Use a new folder for each run you want to keep, because the output filenames are fixed within the folder.
 
-### Com atividade app-only
+### Include app-only sign-in activity
 
 ```powershell
 .\Inventario-EntraApps.ps1 `
-  -TenantId '<GUID-do-tenant>' `
-  -OutputFolder 'C:\Inventarios\EntraApps\ColetaComAtividade' `
+  -TenantId '<tenant-guid>' `
+  -OutputFolder 'C:\Inventories\EntraApps\RunWithActivity' `
   -IncludeSignInActivity
 ```
 
-O complemento usa o relatório **beta** `servicePrincipalSignInActivities`. A data representa a última atividade retornada para **autenticação de aplicação como cliente**; não combina atividade como recurso com atividade delegada. `Sem registro de atividade como cliente`, `Falhou` e `Não solicitado` não são evidências de inatividade. Não desabilite uma aplicação apenas por esse campo.
+This option uses the **beta** `servicePrincipalSignInActivities` report. The timestamp is the latest activity returned for **app-only authentication where the application acted as the client**. It does not include activity where the application acted as the resource, or delegated activity. `Sem registro de atividade como cliente` (no client activity recorded), `Falhou` (failed), and `Nao solicitado` (not requested) are not evidence of inactivity. Do not disable an application based solely on this field.
 
-### Outros modos de autenticação e parâmetros
+### Other authentication options and parameters
 
-| Opção | Uso |
+| Option | Use |
 |---|---|
-| `-UseDeviceCode` | Login delegado por código de dispositivo, quando permitido pela política do tenant. O script também detecta Azure Cloud Shell. Use apenas o código mostrado pela sua própria sessão. |
-| `-TenantId`, `-ClientId`, `-CertificateThumbprint` | Informe os três juntos para autenticação app-only por certificado. Não combine com `-UseDeviceCode` ou `-SkipConnect`. |
-| `-SkipConnect -TenantId <GUID>` | Reutiliza uma sessão `Connect-MgGraph` existente e valida o tenant informado antes do inventário. A sessão precisa ter as permissões de leitura necessárias. |
-| `-ExpiringDays 60` | Muda a janela de aviso de expiração de secrets e certificados; o padrão é 30 dias. Não se aplica a credenciais federadas. |
-| `-ExcludeManagedIdentities` | Retira managed identities da saída. Não use essa opção se a finalidade for montar uma linha de base de todos os service principals. |
-| `-IncludeMicrosoftApps` | Mantido para compatibilidade. Apps Microsoft já são incluídos sem esse parâmetro. |
-| `-CompanyName 'Exemplo'` | Adiciona um nome ao cabeçalho HTML. Se omitido, o relatório não exibe marca. |
+| `-UseDeviceCode` | Delegated sign-in using a device code, if allowed by tenant policy. The script also detects Azure Cloud Shell. Use only a code displayed by your own session. |
+| `-TenantId`, `-ClientId`, `-CertificateThumbprint` | Provide all three for certificate-based app-only authentication. Do not combine with `-UseDeviceCode` or `-SkipConnect`. |
+| `-SkipConnect -TenantId <GUID>` | Reuse an existing `Connect-MgGraph` session and validate the specified tenant before collecting the inventory. The session must have the required read permissions. |
+| `-ExpiringDays 60` | Change the expiration warning window for secrets and certificates. The default is 30 days. This option does not apply to federated credentials. |
+| `-ExcludeManagedIdentities` | Omit managed identities from the output. Leave this option off when building a baseline of all service principals. |
+| `-IncludeMicrosoftApps` | Retained for compatibility. Microsoft apps are included without this option. |
+| `-CompanyName 'Example'` | Add an organization name to the HTML header. If omitted, the report is unbranded. |
 
-### Recriar só o HTML
+### Regenerate the HTML report only
 
 ```powershell
-.\Inventario-EntraApps.ps1 -FromCsvFolder 'C:\Inventarios\EntraApps\Coleta01'
+.\Inventario-EntraApps.ps1 -FromCsvFolder 'C:\Inventories\EntraApps\Run01'
 ```
 
-Esse modo não conecta ao Graph. Ele recria o HTML na mesma pasta a partir dos CSVs. Não recupera dados que não foram coletados na execução original. Em exportações antigas sem CSV de cobertura, a interface indica que a cobertura não está disponível.
+This mode does not connect to Graph. It regenerates the HTML report from the CSVs in the same folder and cannot recover data missing from the original run. For older exports without a coverage CSV, the report indicates that coverage information is unavailable.
 
-## Arquivos gerados e como interpretar
+## Output files and interpretation
 
-| Arquivo | Uso |
+The report labels and filenames remain in Portuguese.
+
+| File | Use |
 |---|---|
-| `Inventario-Apps.html` | Visão geral com filtros, detalhes por objeto, atalhos de triagem e aba **Cobertura**. |
-| `Inventario-Apps.csv` | Lista de App Registrations e Enterprise Apps, com owners, credenciais, permissões, atividade e estado do inventário. As colunas `NivelRisco` e `UltimoLogin` mantêm seus nomes históricos por compatibilidade. |
-| `Inventario-Permissoes.csv` | Permissões solicitadas e concedidas, API de destino, tipo e abrangência do consentimento quando disponível. |
-| `Inventario-Credenciais.csv` | Metadados de secrets, certificados e credenciais federadas de App Registrations. O valor dos secrets e as chaves privadas não são exportados; a saída ainda pode conter dicas de secrets e informações sobre relações de confiança. |
-| `Inventario-Atribuicoes.csv` | Owners, atribuições a usuários, grupos e aplicações, consentimentos limitados a usuários e roles de diretório concedidas. Atribuições a grupos não são expandidas em uma lista de membros efetivos. |
-| `Inventario-Cobertura.csv` | Estado por fonte ou objeto: `Coletado`, `Sem resultados`, `Parcial`, `Falhou` ou `Nao solicitado`, com detalhes quando disponíveis. Leia esta saída antes de concluir que uma coluna vazia representa ausência de acesso. |
+| `Inventario-Apps.html` | Interactive overview with filters, per-object details, triage views, and the **Cobertura** (Coverage) tab. |
+| `Inventario-Apps.csv` | App registrations and enterprise applications, with owners, credentials, permissions, activity, and inventory status. The `NivelRisco` (review priority) and `UltimoLogin` (last observed app-only client activity) columns retain their original names for compatibility. |
+| `Inventario-Permissoes.csv` | Requested and granted permissions, target API, permission type, and consent scope when available. |
+| `Inventario-Credenciais.csv` | Metadata for secrets, certificates, and federated credentials on app registrations. Secret values and private keys are not exported, but the output can contain secret hints and trust relationship details. |
+| `Inventario-Atribuicoes.csv` | Owners, user, group, and app assignments, user-specific consent grants, and directory role assignments. Group assignments are not expanded into a list of effective members. |
+| `Inventario-Cobertura.csv` | Status by source or object: `Coletado` (collected), `Sem resultados` (no results), `Parcial` (partial), `Falhou` (failed), or `Nao solicitado` (not requested), with details where available. Check this file before interpreting a blank field as an absence of access. |
 
-### Triagem recomendada
+### Recommended triage
 
-1. **Verifique a cobertura.** Filtre falhas e coletas parciais. Confirme se o tenant e as fontes esperadas correspondem ao escopo.
-2. **Priorize as concessões já efetuadas.** Em `EnterpriseApp`, investigue permissões de aplicação sensíveis e roles de diretório. Confirme a API, a permissão exata, sua necessidade e o responsável.
-3. **Revise credenciais e confiança.** Verifique credenciais próximas da expiração, apps com secrets e permissões amplas, e credenciais federadas cujo emissor ou sujeito mudou de responsável. Confirme qual integração depende de cada credencial.
-4. **Diferencie falta de owner de falha de leitura.** Uma consulta bem-sucedida sem owners retornados merece revisão; um erro de API requer validação antes de atribuir responsabilidade.
-5. **Valide antes de alterar.** Cruze os sinais com o portal, a área responsável e as fontes de telemetria disponíveis. Programe a mudança e gere outro inventário para verificar o resultado.
+1. **Check coverage.** Filter for failed or partial collection and verify that the tenant and data sources match your intended scope.
+2. **Prioritize granted access.** Review sensitive application permissions and directory roles on `EnterpriseApp` records. Confirm the target API, the exact permission, why it is needed, and who is responsible for it.
+3. **Review credentials and trust relationships.** Check credentials approaching expiry, apps that use secrets and have broad permissions, and federated credentials where responsibility for the issuer or subject has changed. Confirm which integration relies on each credential.
+4. **Distinguish a missing owner from a failed lookup.** A successful query that returns no owners warrants review; an API error must be investigated before drawing conclusions about ownership.
+5. **Verify before making changes.** Cross-check findings with the portal, the team responsible for the application, and any available telemetry. Schedule the change and run the inventory again to verify the result.
 
-**A prioridade de revisão não é um nível de risco do Entra.** É uma heurística que compara permissões conhecidas de APIs Microsoft e sinais de configuração. Não cobre todas as APIs nem prova exposição ou comprometimento. Para managed identities, complemente com o inventário de recursos, atribuições e escopos do Azure. Para investigar atividade, complemente com logs e retenção disponíveis no seu ambiente.
+**Review priority is not a Microsoft Entra risk level.** It is a heuristic based on known Microsoft API permissions and configuration signals. It does not cover every API or prove exposure or compromise. For managed identities, supplement the report with Azure resource inventory, role assignments, and scopes. For activity investigations, use the logs available in your environment and account for their retention period.
 
-## Proteção dos dados
+## Protecting inventory data
 
-Publique ou compartilhe **o código**, não os relatórios reais. HTML e CSV podem revelar tenants, usuários, objetos, aplicações de terceiros, permissões, URLs, emissores de federação, sujeitos de confiança e metadados de credenciais. Aplique os controles de acesso e a retenção da organização. Para material público, use apenas dados fictícios e revise o que foi selecionado para commit.
+Publish or share **the code**, not real tenant reports. HTML and CSV files can expose tenants, users, objects, third-party applications, permissions, URLs, federation issuers, trusted subjects, and credential metadata. Follow your organization's access controls and retention policies. Use only synthetic data in public examples and review staged files before committing.
 
-## Referências
+## References
 
-- [Microsoft Entra: objetos de aplicação e service principal](https://learn.microsoft.com/en-us/entra/identity-platform/app-objects-and-service-principals)
-- [Microsoft Graph: listar credenciais federadas de aplicações](https://learn.microsoft.com/en-us/graph/api/federatedidentitycredential-list?view=graph-rest-1.0)
-- [Microsoft Graph: relatório de atividade de service principals (beta)](https://learn.microsoft.com/en-us/graph/api/reportroot-list-serviceprincipalsigninactivities?view=graph-rest-beta)
-- [Microsoft Entra: analisar logs de atividade com o Graph](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/howto-analyze-activity-logs-with-microsoft-graph)
-- [Microsoft Entra Workload ID: edições e licenciamento](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-faqs)
-- [Microsoft Entra: proteger managed identities](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-managed-identities)
+- [Microsoft Entra: application and service principal objects](https://learn.microsoft.com/en-us/entra/identity-platform/app-objects-and-service-principals)
+- [Microsoft Graph: list federated identity credentials for an application](https://learn.microsoft.com/en-us/graph/api/federatedidentitycredential-list?view=graph-rest-1.0)
+- [Microsoft Graph: service principal sign-in activity report (beta)](https://learn.microsoft.com/en-us/graph/api/reportroot-list-serviceprincipalsigninactivities?view=graph-rest-beta)
+- [Microsoft Entra: analyze activity logs with Microsoft Graph](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/howto-analyze-activity-logs-with-microsoft-graph)
+- [Microsoft Entra Workload ID: editions and licensing](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-faqs)
+- [Microsoft Entra: securing managed identities](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-managed-identities)

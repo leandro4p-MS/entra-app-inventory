@@ -13,7 +13,8 @@
       - Usuarios / grupos / apps atribuidos ao Enterprise App
       - Roles do Entra ID atribuidas ao app (ex.: Global Administrator)
       - Ultima atividade app-only como cliente (opcional, -IncludeSignInActivity)
-      - Prioridade de revisao baseada em sinais de configuracao, nao em deteccoes de comprometimento
+      - Prioridade de revisao (Critico, Alto, Medio, Baixo) baseada em sinais de configuracao,
+        nao em deteccoes de comprometimento. Secrets e permissoes sao correlacionados por AppId.
 
     Gera na pasta de saida:
       Inventario-Apps.csv           (1 linha por app - visao consolidada)
@@ -110,7 +111,14 @@ $HighPrivilegePermissions = @(
     'DeviceManagementApps.ReadWrite.All', 'Chat.Read.All', 'Chat.ReadWrite.All', 'ChannelMessage.Read.All',
     'User.Export.All', 'Organization.ReadWrite.All', 'Calendars.ReadWrite', 'Contacts.ReadWrite',
     'Notes.ReadWrite.All', 'TeamSettings.ReadWrite.All', 'Policy.ReadWrite.PermissionGrant',
-    'IdentityRiskyUser.ReadWrite.All', 'AuditLog.Read.All'
+    'IdentityRiskyUser.ReadWrite.All', 'AuditLog.Read.All', 'Application.ReadWrite.OwnedBy',
+    'DelegatedPermissionGrant.ReadWrite.All', 'RoleAssignmentSchedule.ReadWrite.Directory',
+    'RoleEligibilitySchedule.ReadWrite.Directory', 'PrivilegedEligibilitySchedule.ReadWrite.AzureADGroup',
+    'User-PasswordProfile.ReadWrite.All', 'User.EnableDisableAccount.All', 'User.DeleteRestore.All',
+    'ServicePrincipalEndpoint.ReadWrite.All', 'Synchronization.ReadWrite.All',
+    'Policy.ReadWrite.ApplicationConfiguration', 'Policy.ReadWrite.CrossTenantAccess',
+    'EntitlementManagement.ReadWrite.All', 'DeviceManagementScripts.ReadWrite.All',
+    'DeviceManagementManagedDevices.PrivilegedOperations.All'
 )
 
 # ----------------------------------------------------------------------------------------------
@@ -238,6 +246,26 @@ function Get-PermissionMap($ResourceSp) {
 
 function Test-HighPrivilege([string]$ApiAppId, [string]$Permission) {
     return ($SensitiveApiIds -contains $ApiAppId -and $HighPrivilegePermissions -contains $Permission)
+}
+
+function Get-ActiveSecrets($Object, [datetime]$Now) {
+    # A senha do certificado de assinatura SAML tambem aparece em passwordCredentials, mas nao e client secret
+    $signing = @($Object.keyCredentials | Where-Object { $_.usage -eq 'Sign' })
+    foreach ($p in @($Object.passwordCredentials)) {
+        if ($null -eq $p) { continue }
+        $end = ConvertTo-UtcDate $p.endDateTime
+        if ($end -and $end -le $Now) { continue }
+        $isSigning = @($signing | Where-Object {
+            $_.keyId -eq $p.keyId -or ($p.customKeyIdentifier -and $_.customKeyIdentifier -eq $p.customKeyIdentifier)
+        }).Count -gt 0
+        if (-not $isSigning) { $p }
+    }
+}
+
+# O mesmo AppId autentica com o secret do App Registration ou do Enterprise App
+function Get-SecretSources($Registration, $ServicePrincipal, [datetime]$Now) {
+    if (@(Get-ActiveSecrets $Registration $Now).Count) { 'App Registration' }
+    if (@(Get-ActiveSecrets $ServicePrincipal $Now).Count) { 'Enterprise App' }
 }
 
 function Get-FederatedCredentialRows($App, [string]$Uri) {
@@ -377,6 +405,7 @@ td{padding:7px 8px;border-bottom:1px solid #e3e6ea;vertical-align:top;max-width:
 tr.click{cursor:pointer}
 tr.click:hover td{background:#f1f3f5}
 .b{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}
+.b-Critico{background:#c50f1f;color:#fff}
 .b-Alto,.b-Expirado,.b-Sim,.b-Todas{background:#fde7e9;color:#c50f1f}
 .b-Medio,.b-Expirando,.b-Pendente{background:#fff4ce;color:#8a5300}
 .b-Baixo,.b-Valido{background:#dff6dd;color:#0e700e}
@@ -407,7 +436,7 @@ footer{color:#5f6b7a;font-size:12px;padding:0 28px 24px}
 <main>
  <div class="sec active" id="s-ov">
   <div class="cards" id="cards"></div>
-  <div class="panel"><h2>Apps com prioridade alta de revisao</h2><div id="t-top"></div></div>
+  <div class="panel"><h2>Apps com prioridade critica ou alta de revisao</h2><div id="t-top"></div></div>
   <div class="panel"><h2>Permissoes de alto privilegio mais concedidas</h2><div id="bars"></div></div>
   <div class="panel"><h2>Credenciais expiradas ou expirando</h2><div id="t-exp"></div></div>
  </div>
@@ -546,6 +575,7 @@ step('resumo',function(){
   function c(a,f){return filter(a,f).length;}
   var cards=[
    ['App Registrations',regs.length,''],['Enterprise Apps',ents.length,''],
+   ['Prioridade critica',c(INV,function(r){return r.NivelRisco==='Critico';}),'hi'],
    ['Prioridade alta',c(INV,function(r){return r.NivelRisco==='Alto';}),'hi'],['Prioridade media',c(INV,function(r){return r.NivelRisco==='Medio';}),'md'],
    ['Inventario parcial',c(INV,function(r){return r.EstadoInventario==='Parcial';}),'md'],
    ['Secrets',c(CRED,function(x){return x.TipoCredencial==='Secret';}),''],['Certificados',c(CRED,function(x){return x.TipoCredencial==='Certificado';}),''],
@@ -558,7 +588,7 @@ step('resumo',function(){
   document.getElementById('cards').innerHTML=map(cards,function(x){return '<div class="card '+x[2]+'"><div class="n">'+x[1]+'</div><div class="l">'+esc(x[0])+'</div></div>';}).join('');
 });
 
-step('risco alto',function(){makeTable(document.getElementById('t-top'),filter(INV,function(r){return r.NivelRisco==='Alto';}),['Tipo','Nome','Origem','RolesEntraID','MotivosRisco'],{onRow:openDetail});});
+step('risco alto',function(){makeTable(document.getElementById('t-top'),filter(INV,function(r){return r.NivelRisco==='Critico'||r.NivelRisco==='Alto';}),['NivelRisco','Tipo','Nome','Origem','RolesEntraID','MotivosRisco'],{onRow:openDetail});});
 step('inventario',function(){makeTable(document.getElementById('t-inv'),INV,['NivelRisco','EstadoInventario','Tipo','Nome','AppId','Origem','QtdOwners','QtdSecrets','QtdCertificados','QtdFederadas','ProximoVencimento','StatusCredenciais','QtdPermAplicacao','QtdPermDelegadas','QtdAtribuidos','RolesEntraID','UltimoLogin','EstadoAtividade','MotivosRisco'],
   {headers:{NivelRisco:'Prioridade de revisao',UltimoLogin:'Ultima atividade app-only (cliente)'},filters:['Tipo','NivelRisco','EstadoInventario','Origem','StatusCredenciais','Habilitado'],onRow:openDetail,csv:'inventario-filtrado.csv',searchExtra:['Owners','PermissoesAplicacao','PermissoesDelegadas','UsuariosGruposAtribuidos','UsuariosQueConsentiram','ObjectId','Publicador']});});
 step('permissoes',function(){makeTable(document.getElementById('t-perm'),PERM,['Tipo','App','API','Permissao','TipoPermissao','Descricao','Status','AbrangenciaConsentimento','DataConcessao','AltoPrivilegio'],{filters:['Tipo','TipoPermissao','Status','AltoPrivilegio','API'],csv:'permissoes-filtrado.csv'});});
@@ -865,7 +895,7 @@ function Get-ClientSignInState([string]$AppId) {
 
 function Get-ReviewPriority([int]$Level, [bool]$Complete) {
     if ($Level -eq 0 -and -not $Complete) { return 'Indeterminada' }
-    return @('Baixo', 'Medio', 'Alto')[$Level]
+    return @('Baixo', 'Medio', 'Alto', 'Critico')[$Level]
 }
 
 # ----------------------------------------------------------------------------------------------
@@ -877,6 +907,7 @@ $credRowsAll = New-Object System.Collections.Generic.List[object]
 $assignRows  = New-Object System.Collections.Generic.List[object]
 $grantedKeysBySp = @{}
 $assignedCountBySp = @{}  # qtd de usuarios/grupos atribuidos por SP
+$accessBySp = @{}         # acesso de aplicacao concedido, usado na linha do App Registration
 
 $appIdsWithRegistration = @{}; foreach ($a in $allApps) { $appIdsWithRegistration[$a.appId] = $a }
 
@@ -903,7 +934,8 @@ foreach ($sp in $spsToProcess) {
     Write-Progress -Activity 'Enterprise Apps' -Status ("{0}/{1} {2}" -f $i, $spsToProcess.Count, $sp.displayName) -PercentComplete (($i / [math]::Max(1, $spsToProcess.Count)) * 100)
     $granted = New-Object 'System.Collections.Generic.HashSet[string]'
     $risk = New-Object System.Collections.Generic.List[string]
-    $riskLevel = 0   # 0 baixo, 1 medio, 2 alto
+    $riskLevel = 0   # 0 baixo, 1 medio, 2 alto, 3 critico
+    $hasHighPrivAppPerm = $false
 
     # --- Owners
     $ownerUri = "/v1.0/servicePrincipals/$($sp.id)/owners"
@@ -937,7 +969,7 @@ foreach ($sp in $spsToProcess) {
             Descricao = $desc; Status = 'Concedida (atribuicao de app role)'; ConsentidoPor = ''; AbrangenciaConsentimento = ''
             DataConcessao = Format-Date $a.createdDateTime; AltoPrivilegio = $(if ($hp) { 'Sim' } else { 'Nao' })
         })
-        if ($hp) { $risk.Add("Permissao de aplicacao de alto privilegio: $value"); $riskLevel = 2 }
+        if ($hp) { $risk.Add("Permissao de aplicacao de alto privilegio: $value"); $riskLevel = 2; $hasHighPrivAppPerm = $true }
     }
 
     # --- Permissoes delegadas (oauth2PermissionGrants)
@@ -1029,7 +1061,11 @@ foreach ($sp in $spsToProcess) {
     foreach ($c in $creds) { $credRowsAll.Add($c) }
     $cs = Get-CredentialSummary $creds
     if ($cs.Expirando -gt 0) { $risk.Add("Credencial expirando em ate $ExpiringDays dias"); if ($riskLevel -lt 1) { $riskLevel = 1 } }
-    if ($cs.QtdSecrets -gt 0 -and $appPerms.Count -gt 0) { $risk.Add('Secret em app com permissao de aplicacao (preferir certificado)'); if ($riskLevel -lt 1) { $riskLevel = 1 } }
+    $secretSources = @(Get-SecretSources $appIdsWithRegistration[$sp.appId] $sp $now)
+    if ($secretSources.Count -and $appPerms.Count -gt 0) { $risk.Add('Secret em app com permissao de aplicacao (preferir certificado)'); if ($riskLevel -lt 1) { $riskLevel = 1 } }
+    if ($secretSources -contains 'Enterprise App' -and $sp._Origem -in @('Microsoft', 'Terceiro (externo)')) {
+        $risk.Add('Secret ativo no Enterprise App de app Microsoft/terceiro (confirmar quem adicionou)'); $riskLevel = 2
+    }
 
     # --- Outros fatores
     if ($sp._Origem -eq 'Terceiro (externo)' -and -not $sp.verifiedPublisher.displayName -and ($appPerms.Count + $delegPerms.Count) -gt 0) {
@@ -1037,6 +1073,15 @@ foreach ($sp in $spsToProcess) {
     }
     if ($sp.accountEnabled -and -not $sp.appRoleAssignmentRequired -and $sp.preferredSingleSignOnMode -in @('saml', 'password')) {
         $risk.Add('SSO sem requisito de atribuicao no Entra'); if ($riskLevel -lt 1) { $riskLevel = 1 }
+    }
+
+    # Delegadas ficam de fora: exigem um usuario autenticado, nao bastando o secret
+    $privileged = $hasHighPrivAppPerm -or $roles.Count -gt 0
+    $accessBySp[$sp.id] = [pscustomobject]@{
+        HasAppPermission = $appPerms.Count -gt 0; HasHighPrivAppPerm = $hasHighPrivAppPerm; Privileged = $privileged
+    }
+    if ($privileged -and $secretSources.Count -and $sp.accountEnabled -ne $false) {
+        $risk.Insert(0, "Secret ativo ($($secretSources -join ' e ')) com permissao de aplicacao de alto privilegio ou role do Entra"); $riskLevel = 3
     }
 
     $complete = (Test-CollectionComplete $ownerUri) -and (Test-CollectionComplete $appPermUri) -and
@@ -1169,7 +1214,11 @@ foreach ($app in $allApps) {
     $cs = Get-CredentialSummary $creds
     if ($cs.Expirando -gt 0) { $risk.Add("Credencial expirando em ate $ExpiringDays dias"); if ($riskLevel -lt 1) { $riskLevel = 1 } }
     if (($cs.SecretsExpirados + $cs.CertificadosExpirados) -gt 0) { $risk.Add('Possui credenciais expiradas (limpeza recomendada)') }
-    $longSecrets = @($creds | Where-Object { $_.TipoCredencial -eq 'Secret' -and $_.DiasRestantes -gt 730 })
+    $longSecrets = @($app.passwordCredentials | Where-Object {
+        $start = ConvertTo-UtcDate $_.startDateTime; if (-not $start) { $start = $now }
+        $end = ConvertTo-UtcDate $_.endDateTime
+        $end -and $end -gt $now -and $end -gt $start.AddYears(2)
+    })
     if ($longSecrets.Count -gt 0) { $risk.Add('Secret com validade maior que 2 anos'); if ($riskLevel -lt 1) { $riskLevel = 1 } }
     if ($app.signInAudience -and $app.signInAudience -ne 'AzureADMyOrg') { $risk.Add("App multi-tenant/contas pessoais ($($app.signInAudience))") }
 
@@ -1184,9 +1233,20 @@ foreach ($app in $allApps) {
     $roles = @(); if ($localSp -and $rolesByPrincipal.ContainsKey($localSp.id)) { $roles = $rolesByPrincipal[$localSp.id].ToArray() }
     if ($roles.Count -gt 0) { $risk.Add('Enterprise App possui role do Entra ID: ' + ($roles -join ', ')); $riskLevel = 2 }
 
+    $access = $null; if ($localSp) { $access = $accessBySp[$localSp.id] }
+    if ($access) {
+        $secretSources = @(Get-SecretSources $app $localSp $now)
+        if ($secretSources.Count -and $access.HasAppPermission) { $risk.Add('Secret em app com permissao de aplicacao (preferir certificado)'); if ($riskLevel -lt 1) { $riskLevel = 1 } }
+        if ($access.HasHighPrivAppPerm) { $risk.Add('Enterprise App tem permissao de aplicacao de alto privilegio concedida'); $riskLevel = 2 }
+        if ($access.Privileged -and $secretSources.Count -and $localSp.accountEnabled -ne $false) {
+            $risk.Insert(0, "Secret ativo ($($secretSources -join ' e ')) com permissao de aplicacao de alto privilegio ou role do Entra"); $riskLevel = 3
+        }
+    }
+
     $assignedCount = if ($localSp) { $assignedCountBySp[$localSp.id] } else { 0 }
     $complete = (Test-CollectionComplete $ownerUri) -and (Test-CollectionComplete $federatedUri) -and
-        $consentsVerified -and (-not $localSp -or $rolesComplete)
+        $consentsVerified -and (-not $localSp -or ($rolesComplete -and
+        (Test-CollectionComplete "/v1.0/servicePrincipals/$($localSp.id)/appRoleAssignments")))
 
     $inventory.Add([pscustomobject][ordered]@{
         Tipo                     = 'AppRegistration'
@@ -1251,7 +1311,16 @@ function Export-InvCsv($Rows, [string]$Name) {
 }
 
 Write-Step 'Gerando CSVs...'
-$inventorySorted = @($inventory | Sort-Object @{ Expression = { @{ 'Alto' = 0; 'Medio' = 1; 'Indeterminada' = 2; 'Baixo' = 3 }[$_.NivelRisco] } }, Tipo, Nome)
+# "Sem credenciais" no Enterprise App engana quando o App Registration do mesmo AppId tem credencial
+$registrationStatus = @{}
+foreach ($row in $inventory) { if ($row.Tipo -eq 'AppRegistration') { $registrationStatus[$row.AppId] = $row.StatusCredenciais } }
+foreach ($row in $inventory) {
+    if ($row.Tipo -eq 'EnterpriseApp' -and $row.StatusCredenciais -eq 'Sem credenciais' -and
+        $registrationStatus[$row.AppId] -notin @($null, 'Sem credenciais')) {
+        $row.StatusCredenciais = 'Ver App Registration'
+    }
+}
+$inventorySorted = @($inventory | Sort-Object @{ Expression = { @{ 'Critico' = 0; 'Alto' = 1; 'Medio' = 2; 'Indeterminada' = 3; 'Baixo' = 4 }[$_.NivelRisco] } }, Tipo, Nome)
 $csvMain   = Export-InvCsv $inventorySorted 'Inventario-Apps.csv'
 $csvPerm   = Export-InvCsv @($permRows | Sort-Object App, API, Permissao) 'Inventario-Permissoes.csv'
 $csvCred   = Export-InvCsv @($credRowsAll | Sort-Object Fim) 'Inventario-Credenciais.csv'
@@ -1280,6 +1349,7 @@ Write-Host ''
 Write-Host '================ RESUMO ================' -ForegroundColor Green
 Write-Host ("App Registrations         : {0}" -f @($inventory | Where-Object Tipo -eq 'AppRegistration').Count)
 Write-Host ("Enterprise Apps analisados: {0}" -f @($inventory | Where-Object Tipo -eq 'EnterpriseApp').Count)
+Write-Host ("Prioridade critica        : {0}" -f @($inventory | Where-Object NivelRisco -eq 'Critico').Count)
 Write-Host ("Prioridade alta / media   : {0} / {1}" -f @($inventory | Where-Object NivelRisco -eq 'Alto').Count, @($inventory | Where-Object NivelRisco -eq 'Medio').Count)
 Write-Host ("Inventario parcial        : {0}" -f @($inventory | Where-Object EstadoInventario -eq 'Parcial').Count)
 Write-Host ("Credenciais expiradas     : {0}" -f @($credRowsAll | Where-Object Status -eq 'Expirado').Count)

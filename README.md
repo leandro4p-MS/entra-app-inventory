@@ -43,7 +43,7 @@ Interactive authentication requests the read scopes listed above, with the audit
 
 ### Configuration only
 
-Open PowerShell in the script directory. Save results in a restricted folder **outside the Git clone**:
+Open PowerShell in the script directory. Save results in a restricted folder **outside the Git clone**. The included [`.gitignore`](./.gitignore) excludes the default output names, certificates, and private keys as a safety net, but it cannot protect renamed, force-added, or already tracked files.
 
 ```powershell
 .\Inventario-EntraApps.ps1 `
@@ -97,10 +97,24 @@ The report labels and filenames remain in Portuguese.
 | `Inventario-Atribuicoes.csv` | Owners, user, group, and app assignments, user-specific consent grants, and directory role assignments. Group assignments are not expanded into a list of effective members. |
 | `Inventario-Cobertura.csv` | Status by source or object: `Coletado` (collected), `Sem resultados` (no results), `Parcial` (partial), `Falhou` (failed), or `Nao solicitado` (not requested), with details where available. Check this file before interpreting a blank field as an absence of access. |
 
+### Review priority
+
+Each row gets the highest level matched by any signal. `MotivosRisco` lists the reasons.
+
+| `NivelRisco` | Main signals |
+|---|---|
+| `Critico` (critical) | An enabled identity has an unexpired client secret **and** a granted high-privilege application permission or a Microsoft Entra directory role. |
+| `Alto` (high) | A granted high-privilege application permission or tenant-wide delegated scope, a directory role, or an unexpired secret on the enterprise application of a Microsoft or third-party app. |
+| `Medio` (medium) | Secret on an app with application permissions, expiring credential, secret lifetime over two years, app registration without an owner, high-privilege permission requested but not granted, user-limited sensitive consent, unverified third-party publisher with permissions, redirect URI without HTTPS, or SSO without required assignment. |
+| `Indeterminada` (undetermined) | No signal found, but collection was incomplete. |
+| `Baixo` (low) | No signal found. This does not mean the app is safe. |
+
+Secrets and granted permissions are correlated by `AppId`: a secret on the app registration counts for the access granted to the local enterprise application, and both rows are flagged. An enterprise application without its own credentials shows `Ver App Registration` (see app registration) when the registration has them. SAML signing certificate passwords are not treated as client secrets. Certificates and federated credentials do not raise a row to `Critico`.
+
 ### Recommended triage
 
 1. **Check coverage.** Filter for failed or partial collection and verify that the tenant and data sources match your intended scope.
-2. **Prioritize granted access.** Review sensitive application permissions and directory roles on `EnterpriseApp` records. Confirm the target API, the exact permission, why it is needed, and who is responsible for it.
+2. **Prioritize granted access.** Start with `Critico` rows. Review sensitive application permissions and directory roles on `EnterpriseApp` records. Confirm the target API, the exact permission, why it is needed, and who is responsible for it.
 3. **Review credentials and trust relationships.** Check credentials approaching expiry, apps that use secrets and have broad permissions, and federated credentials where responsibility for the issuer or subject has changed. Confirm which integration relies on each credential.
 4. **Distinguish a missing owner from a failed lookup.** A successful query that returns no owners warrants review; an API error must be investigated before drawing conclusions about ownership.
 5. **Verify before making changes.** Cross-check findings with the portal, the team responsible for the application, and any available telemetry. Schedule the change and run the inventory again to verify the result.

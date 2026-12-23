@@ -41,6 +41,18 @@ Interactive authentication requests the read scopes listed above, with the audit
 
 ## Run the inventory
 
+### Report language
+
+When run interactively, the script asks which language to use:
+
+```text
+Idioma do relatorio / Report language:
+  [1] Portugues
+  [2] English
+```
+
+Use `-Language pt` or `-Language en` to skip the question. App-only (certificate) and non-interactive runs do not ask and default to Portuguese. The language applies to the HTML report, CSV column names and values, output file names, and review reasons. Console progress messages stay in Portuguese, and names, permissions, and error messages returned by Microsoft are not translated.
+
 ### Configuration only
 
 Open PowerShell in the script directory. Save results in a restricted folder **outside the Git clone**. The included [`.gitignore`](./.gitignore) excludes the default output names, certificates, and private keys as a safety net, but it cannot protect renamed, force-added, or already tracked files.
@@ -82,11 +94,21 @@ This option uses the **beta** `servicePrincipalSignInActivities` report. The tim
 .\Inventario-EntraApps.ps1 -FromCsvFolder 'C:\Inventories\EntraApps\Run01'
 ```
 
-This mode does not connect to Graph. It regenerates the HTML report from the CSVs in the same folder and cannot recover data missing from the original run. For older exports without a coverage CSV, the report indicates that coverage information is unavailable.
+This mode does not connect to Graph. It regenerates the HTML report from the CSVs in the same folder and cannot recover data missing from the original run. It reads CSVs generated in either language. Headers and fixed values follow the language you choose now; review reasons and other composed text stay in the language of the original run. For older exports without a coverage CSV, the report indicates that coverage information is unavailable.
 
 ## Output files and interpretation
 
-The report labels and filenames remain in Portuguese.
+The tables below use the Portuguese names. In English, the values and columns are translated and the files are named as follows:
+
+| Portuguese | English |
+|---|---|
+| `Inventario-Apps.html` / `.csv` | `Inventory-Apps.html` / `.csv` |
+| `Inventario-Permissoes.csv` | `Inventory-Permissions.csv` |
+| `Inventario-Credenciais.csv` | `Inventory-Credentials.csv` |
+| `Inventario-Atribuicoes.csv` | `Inventory-Assignments.csv` |
+| `Inventario-Cobertura.csv` | `Inventory-Coverage.csv` |
+| `NivelRisco`: `Critico`, `Alto`, `Medio`, `Baixo`, `Indeterminada` | `ReviewPriority`: `Critical`, `High`, `Medium`, `Low`, `Undetermined` |
+| `MotivosRisco` | `RiskReasons` |
 
 | File | Use |
 |---|---|

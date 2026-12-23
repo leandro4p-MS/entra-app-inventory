@@ -2,8 +2,12 @@
 Inventario-Apps*/
 Inventario-*.csv
 Inventario-*.html
+Inventory-Apps*/
+Inventory-*.csv
+Inventory-*.html
 *-filtrado.csv
 *-filtrada.csv
+*-filtered.csv
 
 # Certificados e chaves privadas
 *.pfx
